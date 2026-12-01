@@ -39,6 +39,7 @@ import {
   ServerDefaultModelResponse,
   TokenQuota,
   TokenQuotaPeriod,
+  TokenQuotaWindow,
   TokenQuotaUpdate,
   UsageMetrics,
   demoteAdminUser,
@@ -399,12 +400,17 @@ function formatReset(value: string, period: TokenQuotaPeriod) {
     : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' });
 }
 
+// The API reads status with a zero-token request, so a window exactly at its limit still reports allowed.
+function windowIsBlocked(window: TokenQuotaWindow) {
+  return !window.allowed || window.remaining_tokens <= 0;
+}
+
 function quotaIsBlocked(quota: TokenQuota | null) {
-  return !!quota && quota.status === 'active' && !quota.allowed;
+  return !!quota && quota.status === 'active' && (quota.windows || []).some(windowIsBlocked);
 }
 
 function blockedPeriods(quota: TokenQuota | null) {
-  return (quota?.windows || []).filter((w) => !w.allowed).map((w) => periodLabel(w.period).toLowerCase());
+  return (quota?.windows || []).filter(windowIsBlocked).map((w) => periodLabel(w.period).toLowerCase());
 }
 
 function quotaStatusCopy(quota: TokenQuota | null, enabled: boolean) {
@@ -548,7 +554,7 @@ function QuotaEditor({
               return (
                 <div
                   key={period}
-                  className={`quota-row${window && !window.allowed ? ' quota-row-blocked' : ''}`}
+                  className={`quota-row${window && windowIsBlocked(window) ? ' quota-row-blocked' : ''}`}
                   aria-label={`${label} usage`}
                 >
                   <span className="quota-row-label">{label}</span>
@@ -1670,7 +1676,8 @@ export function AdminConsole() {
     setSelectedDetail({ user, agents: [], parent_keys: [] });
     setDetailLoading(true);
     try {
-      setSelectedDetail(await getAdminUser(user.id));
+      const detail = await getAdminUser(user.id);
+      setSelectedDetail((current) => (current?.user.id === user.id ? detail : current));
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setState('access-denied');
@@ -1842,7 +1849,7 @@ export function AdminConsole() {
         </div>
       </CardContent>
 
-      {selectedDetail && (
+      {selectedDetail && selectedDetail.user.id === selectedUserId && (
         <Modal
           open
           onOpenChange={(open) => {

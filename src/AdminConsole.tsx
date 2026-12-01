@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@mieweb/ui';
-import { Bot, ChevronRight, RefreshCw, Search, UserRound, X } from 'lucide-react';
+import { ArrowRightLeft, Bot, ChevronRight, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import {
   AdminAgent,
   AdminParentKey,
@@ -610,8 +610,16 @@ function QuotaEditor({
             >
               {draftEnabled ? 'Disable quota' : 'Enable quota'}
             </Button>
-            <Button variant="secondary" size="sm" type="button" disabled={loading || saving} onClick={loadQuota}>
-              Refresh
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              aria-label="Refresh quota usage"
+              title="Refresh quota usage"
+              disabled={loading || saving}
+              onClick={loadQuota}
+            >
+              <RefreshCw aria-hidden="true" size={15} />
             </Button>
             {isDirty && (
               <Button variant="primary" size="sm" type="submit" disabled={loading || saving}>
@@ -751,8 +759,15 @@ function AgentControlsModal({
                           <span>{formatTokens(agent.metrics?.total_tokens, agent.metrics?.request_count)}</span>
                           <span>{formatRequests(agent.metrics?.request_count)}</span>
                         </div>
-                        <Button variant="secondary" size="sm" type="button" disabled={transferring} onClick={() => beginTransfer(agent)}>
-                          Transfer
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          type="button"
+                          disabled={transferring}
+                          leftIcon={<ArrowRightLeft aria-hidden="true" size={14} />}
+                          onClick={() => beginTransfer(agent)}
+                        >
+                          Transfer owner
                         </Button>
                       </div>
                     </div>

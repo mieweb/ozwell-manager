@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -207,10 +207,12 @@ function UserActions({
   user,
   currentKey,
   onConfirm,
+  compact = false,
 }: {
   user: AdminUser;
   currentKey?: AdminParentKey | null;
   onConfirm: (action: ConfirmAction) => void;
+  compact?: boolean;
 }) {
   const name = displayName(user);
   const actionableKey = currentKey === undefined ? userKey(user) : currentKey;
@@ -245,9 +247,10 @@ function UserActions({
         {user.is_admin ? 'Demote' : 'Promote'}
       </Button>
       <Button
-        variant="danger"
+        variant={compact ? 'ghost' : 'danger'}
         size="sm"
         type="button"
+        className={compact ? 'admin-danger-ghost' : undefined}
         disabled={!actionableKey}
         aria-label={`Revoke current Ozwell key for ${name}`}
         onClick={() =>
@@ -283,9 +286,9 @@ function UsersTable({
       <TableHeader>
         <TableRow>
           <TableHead>User</TableHead>
-          <TableHead>Total usage</TableHead>
+          <TableHead>Usage</TableHead>
           <TableHead>Ozwell key</TableHead>
-          <TableHead>Admin actions</TableHead>
+          <TableHead>Actions</TableHead>
           <TableHead aria-label="Open user" />
         </TableRow>
       </TableHeader>
@@ -314,7 +317,7 @@ function UsersTable({
               </TableCell>
               <TableCell>
                 <div className="admin-usage-cell">
-                  <strong>{formatTokens(metricTokens(user), metricRequests(user))}</strong>
+                  <strong>{formatNumber(metricTokens(user))} tokens</strong>
                   <span>{formatRequests(metricRequests(user))}</span>
                 </div>
               </TableCell>
@@ -330,7 +333,7 @@ function UsersTable({
                 )}
               </TableCell>
               <TableCell>
-                <UserActions user={user} onConfirm={onConfirm} />
+                <UserActions user={user} onConfirm={onConfirm} compact />
               </TableCell>
               <TableCell>
                 <ChevronRight aria-hidden="true" size={16} />
@@ -343,10 +346,10 @@ function UsersTable({
   );
 }
 
-function CurrentKey({ parentKey }: { parentKey: AdminParentKey | null }) {
+function CurrentKey({ parentKey, children }: { parentKey: AdminParentKey | null; children?: ReactNode }) {
   return (
     <div className="admin-inspector-section">
-      <h4>Current Ozwell key</h4>
+      <h4>Access</h4>
       {parentKey ? (
         <div className="admin-key-card">
           <div>
@@ -360,6 +363,7 @@ function CurrentKey({ parentKey }: { parentKey: AdminParentKey | null }) {
       ) : (
         <p className="admin-muted">No active Ozwell key.</p>
       )}
+      {children}
     </div>
   );
 }
@@ -534,6 +538,7 @@ function QuotaEditor({
         <SpinnerWithLabel label={`Loading ${scope} quota`} />
       ) : (
         <>
+          {displayedEnabled && (
           <div className="quota-rows" role="group" aria-label={`${title} limits`}>
             {QUOTA_PERIODS.map(({ period, label }) => {
               const window = displayedEnabled ? quota?.windows?.find((w) => w.period === period) : undefined;
@@ -585,6 +590,7 @@ function QuotaEditor({
               );
             })}
           </div>
+          )}
 
           <p className="quota-footnote">
             {formatNumber(quota?.used_tokens || 0)} tokens used this month · {formatNumber(quota?.requested_tokens || 0)} requested.
@@ -1446,6 +1452,8 @@ function Inspector({
 
   if (!detail) return null;
   const { user } = detail;
+  // The detail endpoint omits usage totals, so read them from the list row.
+  const metricsUser = users.find((candidate) => candidate.id === user.id) || user;
   const agents = detail.agents || [];
   const currentKey = user.current_parent_key || activeParentKey(detail.parent_keys);
   const unattributedUsage = detail.unattributed_usage;
@@ -1480,24 +1488,24 @@ function Inspector({
               <div>
                 <h4>Usage</h4>
                 <p className="admin-muted">
-                  Token quotas cover this user and {agents.length ? `${agents.length} agent scopes.` : 'their future agents.'}
+                  {agents.length === 1 ? '1 agent' : `${agents.length} agents`}
                 </p>
               </div>
               <Button variant="secondary" size="sm" type="button" onClick={() => setQuotasOpen(true)}>
-                Manage agents
+                Agents &amp; quotas
               </Button>
             </div>
 
             <div className="admin-status-strip">
               <div>
-                <span>Recorded tokens</span>
-                <strong>{formatNumber(metricTokens(user))}</strong>
+                <span>Tokens</span>
+                <strong>{formatNumber(metricTokens(metricsUser))}</strong>
               </div>
               <div>
                 <span>Requests</span>
-                <strong>{formatNumber(metricRequests(user))}</strong>
+                <strong>{formatNumber(metricRequests(metricsUser))}</strong>
               </div>
-              <div>
+              <div title="Usage not tied to a specific agent">
                 <span>Unattributed</span>
                 <strong>{formatNumber(unattributedUsage?.total_tokens || 0)}</strong>
               </div>
@@ -1534,12 +1542,9 @@ function Inspector({
             </details>
           </section>
 
-          <CurrentKey parentKey={currentKey} />
-
-          <section className="admin-inspector-section admin-controls-section">
-            <h4>Admin controls</h4>
+          <CurrentKey parentKey={currentKey}>
             <UserActions user={user} currentKey={currentKey} onConfirm={onConfirm} />
-          </section>
+          </CurrentKey>
 
           <ModelRestrictionsEditor parentKey={currentKey} allModels={allModels} />
 
@@ -1572,6 +1577,7 @@ export function AdminConsole() {
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState('');
   const [modelAccessOpen, setModelAccessOpen] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
   // Summary for the collapsed bar. listModels() is already narrowed by this policy, so the totals
   // have to come from the policy endpoint itself, which also returns the unfiltered registry.
   const [serverModels, setServerModels] = useState<{
@@ -1688,6 +1694,11 @@ export function AdminConsole() {
   }, []);
 
   const selectedUser = useMemo(() => users.find((user) => user.id === selectedUserId), [selectedUserId, users]);
+  const normalizedUserQuery = userQuery.trim().toLowerCase();
+  const visibleUsers = useMemo(
+    () => (normalizedUserQuery ? users.filter((user) => userSearchText(user).includes(normalizedUserQuery)) : users),
+    [normalizedUserQuery, users],
+  );
 
   useEffect(() => {
     if (!selectedUser && selectedUserId) {
@@ -1730,9 +1741,8 @@ export function AdminConsole() {
     <Card className="admin-page" variant="outlined" padding="none">
       <CardHeader className="panel-head">
         <div>
-          <p className="eyebrow">Admin Console</p>
           <CardTitle as="h2">Users and usage</CardTitle>
-          <CardDescription>Select a user to see their top agent, usage evidence, and admin actions.</CardDescription>
+          <CardDescription>Select a user to review usage, their Ozwell key, model access, and agent quotas.</CardDescription>
         </div>
         <div className="button-row">
           <Button variant="secondary" type="button" leftIcon={<RefreshCw aria-hidden="true" size={16} />} onClick={loadAdmin}>
@@ -1777,12 +1787,22 @@ export function AdminConsole() {
         <div className={selectedDetail ? 'admin-workspace' : 'admin-workspace table-only'}>
           <section className="admin-section">
             <div className="admin-section-head">
-              <div>
-                <p className="eyebrow">Primary admin table</p>
-                <h3>Manager users</h3>
-              </div>
+              <h3>
+                Users <span className="admin-count">{users.length}</span>
+              </h3>
+              <input
+                type="search"
+                className="admin-search"
+                aria-label="Search users"
+                placeholder="Search name, email, or ID"
+                value={userQuery}
+                onChange={(event) => setUserQuery(event.target.value)}
+              />
             </div>
-            <UsersTable users={users} selectedUserId={selectedUserId} onSelect={selectUser} onConfirm={setConfirmAction} />
+            <UsersTable users={visibleUsers} selectedUserId={selectedUserId} onSelect={selectUser} onConfirm={setConfirmAction} />
+            {visibleUsers.length === 0 && (
+              <p className="admin-muted admin-empty">{users.length ? 'No users match your search.' : 'No users yet.'}</p>
+            )}
           </section>
 
           <Inspector

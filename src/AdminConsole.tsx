@@ -409,7 +409,7 @@ function blockedPeriods(quota: TokenQuota | null) {
 
 function quotaStatusCopy(quota: TokenQuota | null, enabled: boolean) {
   if (quotaIsBlocked(quota)) return `Token quota exceeded (${blockedPeriods(quota).join(', ')}).`;
-  if (!enabled) return 'Token quota disabled.';
+  if (!enabled) return 'No token limits set.';
   const active = (quota?.windows || []).map((w) => periodLabel(w.period).toLowerCase());
   return active.length ? `Active limits: ${active.join(', ')}.` : 'Token quota active.';
 }
@@ -529,9 +529,11 @@ function QuotaEditor({
           <h4>{title}</h4>
           <p className="admin-muted">{quotaStatusCopy(quota, displayedEnabled)}</p>
         </div>
-        <Badge variant={blocked ? 'danger' : displayedEnabled ? 'success' : 'outline'} size="sm">
-          {quotaStatusLabel(quota, displayedEnabled)}
-        </Badge>
+        {displayedEnabled && (
+          <Badge variant={blocked ? 'danger' : 'success'} size="sm">
+            {quotaStatusLabel(quota, displayedEnabled)}
+          </Badge>
+        )}
       </div>
 
       {loading ? (

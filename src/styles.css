@@ -1012,41 +1012,16 @@ body {
   font-weight: 760;
 }
 
-.admin-count {
-  border-radius: 999px;
-  padding: 1px 8px;
-  background: var(--mieweb-muted, #f1f5f9);
-  color: var(--mieweb-muted-foreground, #667386);
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.admin-search {
-  width: min(280px, 100%);
-  border: 1px solid var(--mieweb-border, #dce4ec);
-  border-radius: 6px;
-  padding: 6px 10px;
-  background: var(--mieweb-card, #fff);
-  color: var(--mieweb-foreground, #172033);
-  font-size: 12px;
-}
-
-.admin-search:focus {
-  border-color: var(--mieweb-primary, #147e9f);
-  outline: 2px solid color-mix(in srgb, var(--mieweb-primary, #147e9f) 25%, transparent);
-  outline-offset: 0;
-}
-
 .admin-empty {
   padding: 18px 0;
   text-align: center;
 }
 
-.admin-danger-ghost {
+.danger-ghost {
   color: var(--mieweb-danger, #b42318) !important;
 }
 
-.admin-danger-ghost:hover:not(:disabled) {
+.danger-ghost:hover:not(:disabled) {
   background: color-mix(in srgb, var(--mieweb-danger, #b42318) 10%, transparent) !important;
 }
 
@@ -1055,6 +1030,19 @@ body {
   min-width: 0;
   font-size: 12px;
   table-layout: fixed;
+  border: 1px solid var(--mieweb-border, #dce4ec);
+  border-collapse: separate;
+  border-spacing: 0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.admin-section thead th {
+  background: var(--mieweb-muted, #f8fafc);
+}
+
+.admin-section tbody td {
+  border-top: 1px solid var(--mieweb-border, #dce4ec);
 }
 
 .admin-section th:nth-child(1),

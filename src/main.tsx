@@ -342,9 +342,10 @@ function AgentsPage({
                       Rotate
                     </Button>
                     <Button
-                      variant="danger"
+                      variant="ghost"
                       size="sm"
                       type="button"
+                      className="danger-ghost"
                       onClick={() => onDelete(agent)}
                       leftIcon={<Trash2 aria-hidden="true" size={15} />}
                       aria-label={`Delete ${agent.name || agent.id}`}
@@ -1594,6 +1595,14 @@ function App() {
   const [models, setModels] = useState<ModelListItem[]>([]);
   const [error, setError] = useState('');
   const [keyDialog, setKeyDialog] = useState<{ mode: KeyMode; agent: Pick<AgentDetail, 'agent_id' | 'name'> } | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    body: string;
+    actionLabel: string;
+    run: () => Promise<void>;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState('');
   const [modelPolicyDialogAgent, setModelPolicyDialogAgent] = useState<Pick<AgentListItem, 'id' | 'name' | 'provider' | 'model' | 'default_model'> | null>(null);
   const [parentKeyDialog, setParentKeyDialog] = useState<ParentKeyDialogMode | null>(null);
   const editorDirty = useRef(false);
@@ -1694,25 +1703,40 @@ function App() {
   }
 
   async function removeAgent(agent: Pick<AgentDetail, 'agent_id' | 'name'>) {
-    const confirmed = window.confirm(`Delete "${agent.name || agent.agent_id}"? This cannot be undone.`);
-    if (!confirmed) return;
-    try {
-      await deleteAgent(agent.agent_id);
-      await refreshAgents();
-      setSelectedAgent(null);
-      setPage('agents');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Delete failed.');
-      setState('error');
-    }
+    setPendingConfirm({
+      title: `Delete ${agent.name || agent.agent_id}?`,
+      body: 'This permanently deletes the agent and its key. This cannot be undone.',
+      actionLabel: 'Delete agent',
+      run: async () => {
+        await deleteAgent(agent.agent_id);
+        await refreshAgents();
+        setSelectedAgent(null);
+        setPage('agents');
+      },
+    });
   }
 
   function requestRotate(agent: Pick<AgentDetail, 'agent_id' | 'name'>) {
-    const confirmed = window.confirm(
-      `Rotate key for "${agent.name || agent.agent_id}"? The current key will stop working immediately.`,
-    );
-    if (!confirmed) return;
-    setKeyDialog({ mode: 'rotate', agent });
+    setPendingConfirm({
+      title: `Rotate key for ${agent.name || agent.agent_id}?`,
+      body: 'The current key stops working immediately. Update every embed that uses it.',
+      actionLabel: 'Rotate key',
+      run: async () => setKeyDialog({ mode: 'rotate', agent }),
+    });
+  }
+
+  async function runPendingConfirm() {
+    if (!pendingConfirm) return;
+    setConfirmBusy(true);
+    setConfirmError('');
+    try {
+      await pendingConfirm.run();
+      setPendingConfirm(null);
+    } catch (err) {
+      setConfirmError(err instanceof Error ? err.message : 'Action failed.');
+    } finally {
+      setConfirmBusy(false);
+    }
   }
 
   async function onSubmitted(agentId: string, key?: KeyResponse) {
@@ -1850,6 +1874,46 @@ function App() {
           onRotate={requestRotate}
           onDelete={removeAgent}
         />
+      )}
+
+      {pendingConfirm && (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (open || confirmBusy) return;
+            setPendingConfirm(null);
+            setConfirmError('');
+          }}
+          size="md"
+          aria-labelledby="agent-confirm-title"
+        >
+          <ModalHeader>
+            <div>
+              <p className="eyebrow">Confirm action</p>
+              <ModalTitle id="agent-confirm-title">{pendingConfirm.title}</ModalTitle>
+            </div>
+          </ModalHeader>
+          <ModalBody>
+            <p className="dialog-copy">{pendingConfirm.body}</p>
+            {confirmError && <p className="dialog-copy danger-copy">{confirmError}</p>}
+          </ModalBody>
+          <ModalFooter>
+            <Button variant="danger" type="button" disabled={confirmBusy} onClick={runPendingConfirm}>
+              {confirmBusy ? 'Working...' : pendingConfirm.actionLabel}
+            </Button>
+            <Button
+              variant="secondary"
+              type="button"
+              disabled={confirmBusy}
+              onClick={() => {
+                setPendingConfirm(null);
+                setConfirmError('');
+              }}
+            >
+              Cancel
+            </Button>
+          </ModalFooter>
+        </Modal>
       )}
 
       {keyDialog && (

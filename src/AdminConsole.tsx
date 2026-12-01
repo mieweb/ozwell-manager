@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@mieweb/ui';
-import { ChevronRight, RefreshCw, X } from 'lucide-react';
+import { ChevronRight, RefreshCw, Search, X } from 'lucide-react';
 import {
   AdminAgent,
   AdminParentKey,
@@ -250,7 +250,7 @@ function UserActions({
         variant={compact ? 'ghost' : 'danger'}
         size="sm"
         type="button"
-        className={compact ? 'admin-danger-ghost' : undefined}
+        className={compact ? 'danger-ghost' : undefined}
         disabled={!actionableKey}
         aria-label={`Revoke current Ozwell key for ${name}`}
         onClick={() =>
@@ -1463,7 +1463,7 @@ function Inspector({
     <div className="admin-inspector" aria-label={`Admin actions for ${displayName(user)}`}>
       <div className="admin-inspector-head">
         <div>
-          <p className="eyebrow">Selected user</p>
+          <p className="eyebrow">User</p>
           <h3>{displayName(user)}</h3>
           <p>
             {user.email || user.username || 'No email'} · ID {user.external_user_id || user.id}
@@ -1747,11 +1747,12 @@ export function AdminConsole() {
     <Card className="admin-page" variant="outlined" padding="none">
       <CardHeader className="panel-head">
         <div>
+          <p className="eyebrow">Admin</p>
           <CardTitle as="h2">Users and usage</CardTitle>
           <CardDescription>Select a user to review usage, their Ozwell key, model access, and agent quotas.</CardDescription>
         </div>
         <div className="button-row">
-          <Button variant="secondary" type="button" leftIcon={<RefreshCw aria-hidden="true" size={16} />} onClick={loadAdmin}>
+          <Button variant="secondary" size="sm" type="button" leftIcon={<RefreshCw aria-hidden="true" size={16} />} onClick={loadAdmin}>
             Refresh
           </Button>
         </div>
@@ -1792,18 +1793,19 @@ export function AdminConsole() {
 
         <div className="admin-workspace table-only">
           <section className="admin-section">
-            <div className="admin-section-head">
-              <h3>
-                Users <span className="admin-count">{users.length}</span>
-              </h3>
-              <input
-                type="search"
-                className="admin-search"
-                aria-label="Search users"
-                placeholder="Search name, email, or ID"
-                value={userQuery}
-                onChange={(event) => setUserQuery(event.target.value)}
-              />
+            <div className="agent-toolbar">
+              <label className="agent-search">
+                <Search aria-hidden="true" size={16} />
+                <span className="sr-only">Search users</span>
+                <input
+                  value={userQuery}
+                  onChange={(event) => setUserQuery(event.target.value)}
+                  placeholder="Search by name, email, or ID"
+                />
+              </label>
+              <div className="agent-count">
+                {visibleUsers.length} of {users.length} users
+              </div>
             </div>
             <UsersTable users={visibleUsers} selectedUserId={selectedUserId} onSelect={selectUser} onConfirm={setConfirmAction} />
             {visibleUsers.length === 0 && (

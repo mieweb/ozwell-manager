@@ -370,9 +370,9 @@ const QUOTA_PERIODS: Array<{ period: TokenQuotaPeriod; label: string; field: 'ho
   { period: 'monthly', label: 'Monthly', field: 'monthly_token_limit' },
 ];
 
-type QuotaDraft = Record<TokenQuotaPeriod, string> & { warning: string };
+type QuotaDraft = Record<TokenQuotaPeriod, string>;
 
-const EMPTY_DRAFT: QuotaDraft = { hourly: '', daily: '', monthly: '', warning: '' };
+const EMPTY_DRAFT: QuotaDraft = { hourly: '', daily: '', monthly: '' };
 
 function draftFromQuota(quota: TokenQuota): QuotaDraft {
   const value = (limit: number | null | undefined) => (limit == null ? '' : String(limit));
@@ -380,12 +380,19 @@ function draftFromQuota(quota: TokenQuota): QuotaDraft {
     hourly: value(quota.hourly_token_limit),
     daily: value(quota.daily_token_limit),
     monthly: value(quota.monthly_token_limit),
-    warning: quota.warning_threshold == null ? '' : String(Math.round(quota.warning_threshold * 100)),
   };
 }
 
 function periodLabel(period: TokenQuotaPeriod) {
   return QUOTA_PERIODS.find((p) => p.period === period)?.label || period;
+}
+
+function formatReset(value: string, period: TokenQuotaPeriod) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return period === 'hourly'
+    ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' });
 }
 
 function quotaIsBlocked(quota: TokenQuota | null) {
@@ -424,9 +431,9 @@ function QuotaEditor({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
-  const blocked = quotaIsBlocked(quota);
   const savedEnabled = quota?.status === 'active';
   const displayedEnabled = quota ? draftEnabled : savedEnabled;
+  const blocked = quotaIsBlocked(quota) && displayedEnabled;
   const savedDraft = quota ? draftFromQuota(quota) : EMPTY_DRAFT;
   const isDirty =
     !!quota &&
@@ -474,14 +481,6 @@ function QuotaEditor({
     }
     if (QUOTA_PERIODS.every(({ field }) => update[field] == null)) {
       return 'Enter at least one hourly, daily, or monthly token limit.';
-    }
-    const warning = draft.warning.trim();
-    if (warning) {
-      const percent = Number(warning);
-      if (!Number.isInteger(percent) || percent < 1 || percent > 99) return 'Warning threshold must be a whole percent between 1 and 99.';
-      update.warning_threshold = percent / 100;
-    } else {
-      update.warning_threshold = null;
     }
     return update;
   }
@@ -535,99 +534,62 @@ function QuotaEditor({
         <SpinnerWithLabel label={`Loading ${scope} quota`} />
       ) : (
         <>
-          {quota?.windows && quota.windows.length > 0 ? (
-            quota.windows.map((window) => (
-              <div
-                key={window.period}
-                className={`quota-period${window.allowed ? '' : ' quota-period-blocked'}`}
-                aria-label={`${periodLabel(window.period)} usage`}
-              >
-                <div className="quota-period-head">
-                  <strong>{periodLabel(window.period)}</strong>
-                  <span>
-                    {formatDate(window.window_start)} - {formatDate(window.window_end)}
-                  </span>
+          <div className="quota-rows" role="group" aria-label={`${title} limits`}>
+            {QUOTA_PERIODS.map(({ period, label }) => {
+              const window = displayedEnabled ? quota?.windows?.find((w) => w.period === period) : undefined;
+              const percent = window ? Math.min(100, Math.round((window.used_tokens / window.limit) * 100)) : 0;
+              return (
+                <div
+                  key={period}
+                  className={`quota-row${window && !window.allowed ? ' quota-row-blocked' : ''}`}
+                  aria-label={`${label} usage`}
+                >
+                  <span className="quota-row-label">{label}</span>
+                  <input
+                    className="quota-row-input"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    aria-label={`${label} token limit`}
+                    value={draftEnabled ? draft[period] : ''}
+                    disabled={!draftEnabled || saving}
+                    onChange={(event) => {
+                      setDraft((current) => ({ ...current, [period]: event.target.value }));
+                      setSaved('');
+                    }}
+                    placeholder="No limit"
+                  />
+                  <div className="quota-row-usage">
+                    {window ? (
+                      <>
+                        <div className="quota-meter" aria-hidden="true">
+                          <span style={{ width: `${percent}%` }} />
+                        </div>
+                        <div className="quota-row-meta">
+                          <span title={`${formatNumber(window.used_tokens)} of ${formatNumber(window.limit)} tokens used`}>
+                            {formatNumber(window.used_tokens)} / {formatNumber(window.limit)}
+                          </span>
+                          <span title={`Window ${formatDate(window.window_start)} - ${formatDate(window.window_end)}`}>
+                            {formatNumber(window.remaining_tokens)} left · resets {formatReset(window.window_end, period)}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="quota-row-meta">
+                        <span>Not limited</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="quota-stats">
-                  <div>
-                    <span>Used</span>
-                    <strong>{formatNumber(window.used_tokens)}</strong>
-                  </div>
-                  <div>
-                    <span>Remaining</span>
-                    <strong>
-                      {formatNumber(window.remaining_tokens)} / {formatNumber(window.limit)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span>Requested</span>
-                    <strong>{formatNumber(window.requested_tokens)}</strong>
-                  </div>
-                </div>
-              </div>
-            ))
-          ) : (
-            <div className="quota-stats" aria-label={`${title} usage`}>
-              <div>
-                <span>Used this month</span>
-                <strong>{formatNumber(quota?.used_tokens || 0)}</strong>
-              </div>
-              <div>
-                <span>Remaining</span>
-                <strong>No limit</strong>
-              </div>
-              <div>
-                <span>Requested</span>
-                <strong>{formatNumber(quota?.requested_tokens || 0)}</strong>
-              </div>
-            </div>
-          )}
-
-          {blocked && <p className="quota-exceeded-copy">{quotaStatusCopy(quota, true)}</p>}
-
-          <div className="quota-edit-grid">
-            {QUOTA_PERIODS.map(({ period, label }) => (
-              <label key={period} className="quota-limit-field">
-                <span>{label} token limit</span>
-                <input
-                  type="number"
-                  min="1"
-                  step="1"
-                  inputMode="numeric"
-                  value={draftEnabled ? draft[period] : ''}
-                  disabled={!draftEnabled || saving}
-                  onChange={(event) => {
-                    setDraft((current) => ({ ...current, [period]: event.target.value }));
-                    setSaved('');
-                  }}
-                  placeholder={draftEnabled ? 'No limit' : 'Disabled'}
-                />
-              </label>
-            ))}
-            <label className="quota-limit-field">
-              <span>Email warning at (%)</span>
-              <input
-                type="number"
-                min="1"
-                max="99"
-                step="1"
-                inputMode="numeric"
-                value={draftEnabled ? draft.warning : ''}
-                disabled={!draftEnabled || saving}
-                onChange={(event) => {
-                  setDraft((current) => ({ ...current, warning: event.target.value }));
-                  setSaved('');
-                }}
-                placeholder={draftEnabled ? 'e.g. 80' : 'Disabled'}
-              />
-            </label>
+              );
+            })}
           </div>
-          {draftEnabled && (
-            <p className="admin-muted">
-              Leave a limit blank for no limit in that period. The owner is emailed when a limit is reached, and at the warning
-              percentage if set.
-            </p>
-          )}
+
+          <p className="quota-footnote">
+            {formatNumber(quota?.used_tokens || 0)} tokens used this month · {formatNumber(quota?.requested_tokens || 0)} requested.
+            {displayedEnabled && ' Blank means no limit. The owner is emailed when any limit is reached.'}
+          </p>
 
           {error && <p className="dialog-copy danger-copy">{error}</p>}
           {saved && <p className="quota-saved-copy">{saved}</p>}

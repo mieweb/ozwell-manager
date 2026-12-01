@@ -226,7 +226,6 @@ export type TokenQuota = {
   hourly_token_limit?: number | null;
   daily_token_limit?: number | null;
   monthly_token_limit: number | null;
-  warning_threshold?: number | null;
   used_tokens: number;
   remaining_tokens: number | null;
   requested_tokens: number;
@@ -241,7 +240,6 @@ export type TokenQuotaUpdate = {
   hourly_token_limit?: number | null;
   daily_token_limit?: number | null;
   monthly_token_limit?: number | null;
-  warning_threshold?: number | null;
 };
 
 export type AdminAgentTransferResponse = {

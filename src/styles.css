@@ -1201,6 +1201,43 @@ body {
   white-space: nowrap;
 }
 
+.admin-user-modal .admin-inspector {
+  position: static;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.admin-user-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.admin-user-column {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.admin-user-column .model-restrictions {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.admin-user-modal .admin-status-strip {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+@media (max-width: 900px) {
+  .admin-user-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .admin-inspector {
   position: sticky;
   top: 16px;

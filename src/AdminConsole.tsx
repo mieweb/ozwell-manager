@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@mieweb/ui';
-import { ChevronRight, PanelRightClose, RefreshCw } from 'lucide-react';
+import { ChevronRight, RefreshCw, X } from 'lucide-react';
 import {
   AdminAgent,
   AdminParentKey,
@@ -1460,7 +1460,7 @@ function Inspector({
   const showUnattributedUsage = (unattributedUsage?.request_count || 0) > 0;
 
   return (
-    <aside className="admin-inspector" aria-label={`Admin actions for ${displayName(user)}`}>
+    <div className="admin-inspector" aria-label={`Admin actions for ${displayName(user)}`}>
       <div className="admin-inspector-head">
         <div>
           <p className="eyebrow">Selected user</p>
@@ -1473,8 +1473,8 @@ function Inspector({
           <Badge variant={user.is_admin ? 'success' : 'outline'} size="sm">
             {user.is_admin ? 'Admin' : 'User'}
           </Badge>
-          <Button variant="ghost" size="sm" type="button" aria-label="Close user inspector" onClick={onClose}>
-            <PanelRightClose aria-hidden="true" size={16} />
+          <Button variant="ghost" size="sm" type="button" aria-label="Close user details" onClick={onClose}>
+            <X aria-hidden="true" size={16} />
           </Button>
         </div>
       </div>
@@ -1483,6 +1483,8 @@ function Inspector({
         <SpinnerWithLabel label="Loading user details" />
       ) : (
         <>
+          <div className="admin-user-grid">
+          <div className="admin-user-column">
           <section className="admin-inspector-section admin-usage-overview" aria-label="Usage overview">
             <div className="admin-section-title-row">
               <div>
@@ -1545,8 +1547,12 @@ function Inspector({
           <CurrentKey parentKey={currentKey}>
             <UserActions user={user} currentKey={currentKey} onConfirm={onConfirm} />
           </CurrentKey>
+          </div>
 
-          <ModelRestrictionsEditor parentKey={currentKey} allModels={allModels} />
+          <div className="admin-user-column">
+            <ModelRestrictionsEditor parentKey={currentKey} allModels={allModels} />
+          </div>
+          </div>
 
           {quotasOpen && (
             <AgentControlsModal
@@ -1560,7 +1566,7 @@ function Inspector({
           )}
         </>
       )}
-    </aside>
+    </div>
   );
 }
 
@@ -1784,7 +1790,7 @@ export function AdminConsole() {
           </Button>
         </div>
 
-        <div className={selectedDetail ? 'admin-workspace' : 'admin-workspace table-only'}>
+        <div className="admin-workspace table-only">
           <section className="admin-section">
             <div className="admin-section-head">
               <h3>
@@ -1804,21 +1810,36 @@ export function AdminConsole() {
               <p className="admin-muted admin-empty">{users.length ? 'No users match your search.' : 'No users yet.'}</p>
             )}
           </section>
-
-          <Inspector
-            detail={selectedDetail}
-            loading={detailLoading}
-            allModels={models}
-            users={users}
-            onClose={() => {
-              setSelectedUserId('');
-              setSelectedDetail(null);
-            }}
-            onConfirm={setConfirmAction}
-            onRefreshUser={refreshSelectedUser}
-          />
         </div>
       </CardContent>
+
+      {selectedDetail && (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (open) return;
+            setSelectedUserId('');
+            setSelectedDetail(null);
+          }}
+          size="4xl"
+          aria-label={`User details for ${displayName(selectedDetail.user)}`}
+        >
+          <ModalBody className="admin-user-modal">
+            <Inspector
+              detail={selectedDetail}
+              loading={detailLoading}
+              allModels={models}
+              users={users}
+              onClose={() => {
+                setSelectedUserId('');
+                setSelectedDetail(null);
+              }}
+              onConfirm={setConfirmAction}
+              onRefreshUser={refreshSelectedUser}
+            />
+          </ModalBody>
+        </Modal>
+      )}
 
       {modelAccessOpen && (
         <Modal open onOpenChange={(open) => !open && setModelAccessOpen(false)} size="lg" aria-labelledby="server-model-access-title">

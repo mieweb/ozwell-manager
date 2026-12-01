@@ -37,8 +37,9 @@ import {
   ModelListItem,
   ModelRef,
   ServerDefaultModelResponse,
-  MonthlyQuota,
-  MonthlyQuotaUpdate,
+  TokenQuota,
+  TokenQuotaPeriod,
+  TokenQuotaUpdate,
   UsageMetrics,
   demoteAdminUser,
   getAdminAgentQuota,
@@ -363,27 +364,46 @@ function CurrentKey({ parentKey }: { parentKey: AdminParentKey | null }) {
   );
 }
 
-function quotaWindow(quota: MonthlyQuota | null) {
-  if (!quota) return '-';
-  return `${formatDate(quota.window_start)} - ${formatDate(quota.window_end)}`;
+const QUOTA_PERIODS: Array<{ period: TokenQuotaPeriod; label: string; field: 'hourly_token_limit' | 'daily_token_limit' | 'monthly_token_limit' }> = [
+  { period: 'hourly', label: 'Hourly', field: 'hourly_token_limit' },
+  { period: 'daily', label: 'Daily', field: 'daily_token_limit' },
+  { period: 'monthly', label: 'Monthly', field: 'monthly_token_limit' },
+];
+
+type QuotaDraft = Record<TokenQuotaPeriod, string> & { warning: string };
+
+const EMPTY_DRAFT: QuotaDraft = { hourly: '', daily: '', monthly: '', warning: '' };
+
+function draftFromQuota(quota: TokenQuota): QuotaDraft {
+  const value = (limit: number | null | undefined) => (limit == null ? '' : String(limit));
+  return {
+    hourly: value(quota.hourly_token_limit),
+    daily: value(quota.daily_token_limit),
+    monthly: value(quota.monthly_token_limit),
+    warning: quota.warning_threshold == null ? '' : String(Math.round(quota.warning_threshold * 100)),
+  };
 }
 
-function remainingQuota(quota: MonthlyQuota | null) {
-  if (!quota) return '-';
-  if (quota.remaining_tokens == null) return 'No limit';
-  return `${formatNumber(quota.remaining_tokens)} tokens`;
+function periodLabel(period: TokenQuotaPeriod) {
+  return QUOTA_PERIODS.find((p) => p.period === period)?.label || period;
 }
 
-function quotaIsBlocked(quota: MonthlyQuota | null) {
-  return !!quota && quota.status === 'active' && (!quota.allowed || quota.remaining_tokens === 0);
+function quotaIsBlocked(quota: TokenQuota | null) {
+  return !!quota && quota.status === 'active' && !quota.allowed;
 }
 
-function quotaStatusCopy(quota: MonthlyQuota | null, enabled: boolean) {
-  if (quotaIsBlocked(quota)) return 'Monthly token quota exceeded.';
-  return enabled ? 'Monthly quota active.' : 'Monthly quota disabled.';
+function blockedPeriods(quota: TokenQuota | null) {
+  return (quota?.windows || []).filter((w) => !w.allowed).map((w) => periodLabel(w.period).toLowerCase());
 }
 
-function quotaStatusLabel(quota: MonthlyQuota | null, enabled: boolean) {
+function quotaStatusCopy(quota: TokenQuota | null, enabled: boolean) {
+  if (quotaIsBlocked(quota)) return `Token quota exceeded (${blockedPeriods(quota).join(', ')}).`;
+  if (!enabled) return 'Token quota disabled.';
+  const active = (quota?.windows || []).map((w) => periodLabel(w.period).toLowerCase());
+  return active.length ? `Active limits: ${active.join(', ')}.` : 'Token quota active.';
+}
+
+function quotaStatusLabel(quota: TokenQuota | null, enabled: boolean) {
   if (quotaIsBlocked(quota)) return 'Exceeded';
   return enabled ? 'Active' : 'Disabled';
 }
@@ -397,9 +417,9 @@ function QuotaEditor({
   scopeId: string;
   title: string;
 }) {
-  const [quota, setQuota] = useState<MonthlyQuota | null>(null);
+  const [quota, setQuota] = useState<TokenQuota | null>(null);
   const [draftEnabled, setDraftEnabled] = useState(false);
-  const [limitValue, setLimitValue] = useState('');
+  const [draft, setDraft] = useState<QuotaDraft>(EMPTY_DRAFT);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -407,18 +427,24 @@ function QuotaEditor({
   const blocked = quotaIsBlocked(quota);
   const savedEnabled = quota?.status === 'active';
   const displayedEnabled = quota ? draftEnabled : savedEnabled;
-  const normalizedLimit = quota?.monthly_token_limit == null ? '' : String(quota.monthly_token_limit);
-  const isDirty = !!quota && (draftEnabled !== savedEnabled || (draftEnabled && limitValue.trim() !== normalizedLimit));
+  const savedDraft = quota ? draftFromQuota(quota) : EMPTY_DRAFT;
+  const isDirty =
+    !!quota &&
+    (draftEnabled !== savedEnabled ||
+      (draftEnabled && (Object.keys(draft) as Array<keyof QuotaDraft>).some((key) => draft[key].trim() !== savedDraft[key])));
+
+  function applyQuota(nextQuota: TokenQuota) {
+    setQuota(nextQuota);
+    setDraftEnabled(nextQuota.status === 'active');
+    setDraft(draftFromQuota(nextQuota));
+  }
 
   async function loadQuota() {
     setLoading(true);
     setError('');
     setSaved('');
     try {
-      const nextQuota = scope === 'user' ? await getAdminUserQuota(scopeId) : await getAdminAgentQuota(scopeId);
-      setQuota(nextQuota);
-      setDraftEnabled(nextQuota.status === 'active');
-      setLimitValue(nextQuota.monthly_token_limit == null ? '' : String(nextQuota.monthly_token_limit));
+      applyQuota(scope === 'user' ? await getAdminUserQuota(scopeId) : await getAdminAgentQuota(scopeId));
     } catch (err) {
       setError(err instanceof Error ? err.message : `Unable to load ${scope} quota.`);
     } finally {
@@ -429,37 +455,55 @@ function QuotaEditor({
   useEffect(() => {
     setQuota(null);
     setDraftEnabled(false);
-    setLimitValue('');
+    setDraft(EMPTY_DRAFT);
     void loadQuota();
   }, [scope, scopeId]);
 
+  function buildUpdate(): TokenQuotaUpdate | string {
+    if (!draftEnabled) return { status: 'disabled' };
+    const update: TokenQuotaUpdate = { status: 'active' };
+    for (const { period, label, field } of QUOTA_PERIODS) {
+      const raw = draft[period].trim();
+      if (!raw) {
+        update[field] = null;
+        continue;
+      }
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed <= 0) return `${label} limit must be a positive whole number.`;
+      update[field] = parsed;
+    }
+    if (QUOTA_PERIODS.every(({ field }) => update[field] == null)) {
+      return 'Enter at least one hourly, daily, or monthly token limit.';
+    }
+    const warning = draft.warning.trim();
+    if (warning) {
+      const percent = Number(warning);
+      if (!Number.isInteger(percent) || percent < 1 || percent > 99) return 'Warning threshold must be a whole percent between 1 and 99.';
+      update.warning_threshold = percent / 100;
+    } else {
+      update.warning_threshold = null;
+    }
+    return update;
+  }
+
   async function saveQuota(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true);
     setError('');
     setSaved('');
 
-    const trimmedLimit = limitValue.trim();
-    const parsedLimit = Number(trimmedLimit);
-
-    if (draftEnabled && (!trimmedLimit || !Number.isInteger(parsedLimit) || parsedLimit < 0)) {
-      setError('Enter a whole-number monthly token limit.');
-      setSaving(false);
+    const nextUpdate = buildUpdate();
+    if (typeof nextUpdate === 'string') {
+      setError(nextUpdate);
       return;
     }
 
-    const nextUpdate: MonthlyQuotaUpdate = draftEnabled
-      ? { status: 'active', monthly_token_limit: parsedLimit }
-      : { status: 'disabled', monthly_token_limit: null };
-
+    setSaving(true);
     try {
-      const nextQuota =
+      applyQuota(
         scope === 'user'
           ? await updateAdminUserQuota(scopeId, nextUpdate)
-          : await updateAdminAgentQuota(scopeId, nextUpdate);
-      setQuota(nextQuota);
-      setDraftEnabled(nextQuota.status === 'active');
-      setLimitValue(nextQuota.monthly_token_limit == null ? '' : String(nextQuota.monthly_token_limit));
+          : await updateAdminAgentQuota(scopeId, nextUpdate),
+      );
       setSaved('Quota saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : `Unable to save ${scope} quota.`);
@@ -491,46 +535,99 @@ function QuotaEditor({
         <SpinnerWithLabel label={`Loading ${scope} quota`} />
       ) : (
         <>
-          <div className="quota-stats" aria-label={`${title} usage`}>
-            <div>
-              <span>Used</span>
-              <strong>{formatNumber(quota?.used_tokens || 0)}</strong>
+          {quota?.windows && quota.windows.length > 0 ? (
+            quota.windows.map((window) => (
+              <div
+                key={window.period}
+                className={`quota-period${window.allowed ? '' : ' quota-period-blocked'}`}
+                aria-label={`${periodLabel(window.period)} usage`}
+              >
+                <div className="quota-period-head">
+                  <strong>{periodLabel(window.period)}</strong>
+                  <span>
+                    {formatDate(window.window_start)} - {formatDate(window.window_end)}
+                  </span>
+                </div>
+                <div className="quota-stats">
+                  <div>
+                    <span>Used</span>
+                    <strong>{formatNumber(window.used_tokens)}</strong>
+                  </div>
+                  <div>
+                    <span>Remaining</span>
+                    <strong>
+                      {formatNumber(window.remaining_tokens)} / {formatNumber(window.limit)}
+                    </strong>
+                  </div>
+                  <div>
+                    <span>Requested</span>
+                    <strong>{formatNumber(window.requested_tokens)}</strong>
+                  </div>
+                </div>
+              </div>
+            ))
+          ) : (
+            <div className="quota-stats" aria-label={`${title} usage`}>
+              <div>
+                <span>Used this month</span>
+                <strong>{formatNumber(quota?.used_tokens || 0)}</strong>
+              </div>
+              <div>
+                <span>Remaining</span>
+                <strong>No limit</strong>
+              </div>
+              <div>
+                <span>Requested</span>
+                <strong>{formatNumber(quota?.requested_tokens || 0)}</strong>
+              </div>
             </div>
-            <div>
-              <span>Remaining</span>
-              <strong>{remainingQuota(quota)}</strong>
-            </div>
-            <div>
-              <span>Requested</span>
-              <strong>{formatNumber(quota?.requested_tokens || 0)}</strong>
-            </div>
-          </div>
+          )}
 
-          <div className="quota-window">
-            <span>Window</span>
-            <strong>{quotaWindow(quota)}</strong>
-          </div>
+          {blocked && <p className="quota-exceeded-copy">{quotaStatusCopy(quota, true)}</p>}
 
-          {blocked && <p className="quota-exceeded-copy">Monthly token quota exceeded.</p>}
-
-          <div className="quota-edit-row">
+          <div className="quota-edit-grid">
+            {QUOTA_PERIODS.map(({ period, label }) => (
+              <label key={period} className="quota-limit-field">
+                <span>{label} token limit</span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  inputMode="numeric"
+                  value={draftEnabled ? draft[period] : ''}
+                  disabled={!draftEnabled || saving}
+                  onChange={(event) => {
+                    setDraft((current) => ({ ...current, [period]: event.target.value }));
+                    setSaved('');
+                  }}
+                  placeholder={draftEnabled ? 'No limit' : 'Disabled'}
+                />
+              </label>
+            ))}
             <label className="quota-limit-field">
-              <span>Monthly token limit</span>
+              <span>Email warning at (%)</span>
               <input
                 type="number"
-                min="0"
+                min="1"
+                max="99"
                 step="1"
                 inputMode="numeric"
-                value={draftEnabled ? limitValue : ''}
+                value={draftEnabled ? draft.warning : ''}
                 disabled={!draftEnabled || saving}
                 onChange={(event) => {
-                  setLimitValue(event.target.value);
+                  setDraft((current) => ({ ...current, warning: event.target.value }));
                   setSaved('');
                 }}
-                placeholder={draftEnabled ? '100000' : 'No active monthly limit'}
+                placeholder={draftEnabled ? 'e.g. 80' : 'Disabled'}
               />
             </label>
           </div>
+          {draftEnabled && (
+            <p className="admin-muted">
+              Leave a limit blank for no limit in that period. The owner is emailed when a limit is reached, and at the warning
+              percentage if set.
+            </p>
+          )}
 
           {error && <p className="dialog-copy danger-copy">{error}</p>}
           {saved && <p className="quota-saved-copy">{saved}</p>}
@@ -643,17 +740,17 @@ function AgentControlsModal({
             <div className="admin-quota-modal-section-head">
               <div>
                 <h4>User quota</h4>
-                <p className="admin-muted">Applies to this user's monthly token usage across agents.</p>
+                <p className="admin-muted">Applies to this user's token usage across agents.</p>
               </div>
             </div>
-            <QuotaEditor scope="user" scopeId={user.id} title="User monthly token quota" />
+            <QuotaEditor scope="user" scopeId={user.id} title="User token quota" />
           </section>
 
           <section className="admin-quota-modal-section">
             <div className="admin-quota-modal-section-head">
               <div>
                 <h4>Agent quotas</h4>
-                <p className="admin-muted">Set optional monthly limits for individual agents.</p>
+                <p className="admin-muted">Set optional hourly, daily, or monthly limits for individual agents.</p>
               </div>
               {agents.length > 0 && (
                 <Badge variant="outline" size="sm">
@@ -777,7 +874,7 @@ function AgentControlsModal({
                         </div>
                       </section>
                     )}
-                    <QuotaEditor scope="agent" scopeId={agent.id} title="Agent monthly token quota" />
+                    <QuotaEditor scope="agent" scopeId={agent.id} title="Agent token quota" />
                   </section>
                 ))}
               </div>
@@ -1421,7 +1518,7 @@ function Inspector({
               <div>
                 <h4>Usage</h4>
                 <p className="admin-muted">
-                  Monthly quotas cover this user and {agents.length ? `${agents.length} agent scopes.` : 'their future agents.'}
+                  Token quotas cover this user and {agents.length ? `${agents.length} agent scopes.` : 'their future agents.'}
                 </p>
               </div>
               <Button variant="secondary" size="sm" type="button" onClick={() => setQuotasOpen(true)}>

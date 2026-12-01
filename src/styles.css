@@ -1705,8 +1705,41 @@ body {
   font-size: 11px;
 }
 
-.quota-edit-row {
+.quota-edit-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
   min-width: 0;
+}
+
+.quota-period {
+  display: grid;
+  gap: 6px;
+  border: 1px solid var(--mieweb-border, #dce4ec);
+  border-radius: 6px;
+  padding: 8px;
+}
+
+.quota-period-blocked {
+  border-color: var(--mieweb-destructive, #c2410c);
+}
+
+.quota-period-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.quota-period-head strong {
+  color: var(--mieweb-foreground, #172033);
+  font-size: 11px;
+  font-weight: 780;
+}
+
+.quota-period-head span {
+  color: var(--mieweb-muted-foreground, #667386);
+  font-size: 10px;
 }
 
 .quota-limit-field {

@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@mieweb/ui';
-import { ChevronRight, RefreshCw, Search, X } from 'lucide-react';
+import { Bot, ChevronRight, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import {
   AdminAgent,
   AdminParentKey,
@@ -704,25 +704,35 @@ function AgentControlsModal({
       <ModalBody>
         <div className="admin-quotas-modal">
           {transferSuccess && <p className="quota-saved-copy">{transferSuccess}</p>}
-          <section className="admin-quota-modal-section">
+          <section className="admin-quota-modal-section quota-scope-user">
             <div className="admin-quota-modal-section-head">
-              <div>
-                <h4>User quota</h4>
-                <p className="admin-muted">Applies to this user's token usage across agents.</p>
+              <div className="quota-scope-title">
+                <span className="quota-scope-icon" aria-hidden="true">
+                  <UserRound size={16} />
+                </span>
+                <div>
+                  <h4>User quota</h4>
+                  <p className="admin-muted">One shared limit for all of {name}'s usage, across every agent.</p>
+                </div>
               </div>
             </div>
-            <QuotaEditor scope="user" scopeId={user.id} title="User token quota" />
+            <QuotaEditor scope="user" scopeId={user.id} title="All agents combined" />
           </section>
 
-          <section className="admin-quota-modal-section">
+          <section className="admin-quota-modal-section quota-scope-agent">
             <div className="admin-quota-modal-section-head">
-              <div>
-                <h4>Agent quotas</h4>
-                <p className="admin-muted">Set optional hourly, daily, or monthly limits for individual agents.</p>
+              <div className="quota-scope-title">
+                <span className="quota-scope-icon" aria-hidden="true">
+                  <Bot size={16} />
+                </span>
+                <div>
+                  <h4>Agent quotas</h4>
+                  <p className="admin-muted">Optional limits per agent. Whichever limit is reached first, user or agent, blocks requests.</p>
+                </div>
               </div>
               {agents.length > 0 && (
-                <Badge variant="outline" size="sm">
-                  {agents.length} agents
+                <Badge variant="outline" size="sm" className="quota-count-badge">
+                  {agents.length === 1 ? '1 agent' : `${agents.length} agents`}
                 </Badge>
               )}
             </div>
@@ -842,7 +852,7 @@ function AgentControlsModal({
                         </div>
                       </section>
                     )}
-                    <QuotaEditor scope="agent" scopeId={agent.id} title="Agent token quota" />
+                    <QuotaEditor scope="agent" scopeId={agent.id} title="This agent only" />
                   </section>
                 ))}
               </div>

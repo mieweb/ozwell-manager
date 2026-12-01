@@ -1705,6 +1705,48 @@ body {
   font-weight: 650;
 }
 
+.quota-count-badge {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.quota-scope-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.quota-scope-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.quota-scope-user .quota-scope-icon {
+  background: color-mix(in srgb, var(--mieweb-primary, #147e9f) 14%, transparent);
+  color: var(--mieweb-primary, #147e9f);
+}
+
+.quota-scope-agent .quota-scope-icon {
+  background: color-mix(in srgb, var(--mieweb-foreground, #172033) 8%, transparent);
+  color: var(--mieweb-muted-foreground, #667386);
+}
+
+.admin-quotas-modal .quota-scope-user > .quota-editor {
+  border-left: 3px solid var(--mieweb-primary, #147e9f);
+}
+
+.admin-agents-modal-list .admin-agent-control-row .quota-editor {
+  border-width: 1px 0 0;
+  border-radius: 0;
+  padding: 10px 0 0;
+  background: transparent;
+}
+
 .quota-editor {
   display: grid;
   gap: 9px;

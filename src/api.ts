@@ -205,24 +205,41 @@ export type AdminUserDetail = {
   unattributed_usage?: UsageMetrics;
 };
 
-export type MonthlyQuotaStatus = 'active' | 'disabled';
+export type TokenQuotaStatus = 'active' | 'disabled';
+export type TokenQuotaPeriod = 'hourly' | 'daily' | 'monthly';
 
-export type MonthlyQuota = {
-  scope_type: 'user' | 'agent';
-  scope_id: string;
-  monthly_token_limit: number | null;
-  status: MonthlyQuotaStatus;
+export type TokenQuotaWindow = {
+  period: TokenQuotaPeriod;
+  limit: number;
   used_tokens: number;
-  remaining_tokens: number | null;
+  remaining_tokens: number;
   requested_tokens: number;
   window_start: string;
   window_end: string;
   allowed: boolean;
 };
 
-export type MonthlyQuotaUpdate = {
+export type TokenQuota = {
+  scope_type: 'user' | 'agent';
+  scope_id: string;
+  status: TokenQuotaStatus;
+  hourly_token_limit?: number | null;
+  daily_token_limit?: number | null;
+  monthly_token_limit: number | null;
+  used_tokens: number;
+  remaining_tokens: number | null;
+  requested_tokens: number;
+  window_start: string;
+  window_end: string;
+  windows?: TokenQuotaWindow[];
+  allowed: boolean;
+};
+
+export type TokenQuotaUpdate = {
+  status: TokenQuotaStatus;
+  hourly_token_limit?: number | null;
+  daily_token_limit?: number | null;
   monthly_token_limit?: number | null;
-  status: MonthlyQuotaStatus;
 };
 
 export type AdminAgentTransferResponse = {
@@ -264,7 +281,7 @@ async function parseResponse(response: Response) {
 function errorMessage(payload: unknown, fallback: string) {
   if (payload && typeof payload === 'object' && 'error' in payload) {
     const error = (payload as { error?: { code?: string; message?: string } }).error;
-    if (error?.code === 'quota_exceeded') return 'Monthly token quota exceeded.';
+    if (error?.code === 'quota_exceeded') return error.message || 'Token quota exceeded.';
     if (error?.code === 'destination_user_not_found') return 'Destination user no longer exists.';
     if (error?.code === 'destination_parent_key_not_found') return 'Destination user has no active Ozwell key.';
     if (error?.code === 'agent_already_owned_by_destination') return 'Agent is already owned by that user.';
@@ -429,11 +446,11 @@ export function getAdminUser(userId: string) {
 }
 
 export function getAdminUserQuota(userId: string) {
-  return request<MonthlyQuota>(`/v1/manager/admin/quotas/users/${encodeURIComponent(userId)}`, { cache: 'no-store' });
+  return request<TokenQuota>(`/v1/manager/admin/quotas/users/${encodeURIComponent(userId)}`, { cache: 'no-store' });
 }
 
-export function updateAdminUserQuota(userId: string, update: MonthlyQuotaUpdate) {
-  return request<MonthlyQuota>(`/v1/manager/admin/quotas/users/${encodeURIComponent(userId)}`, {
+export function updateAdminUserQuota(userId: string, update: TokenQuotaUpdate) {
+  return request<TokenQuota>(`/v1/manager/admin/quotas/users/${encodeURIComponent(userId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(update),
@@ -441,11 +458,11 @@ export function updateAdminUserQuota(userId: string, update: MonthlyQuotaUpdate)
 }
 
 export function getAdminAgentQuota(agentId: string) {
-  return request<MonthlyQuota>(`/v1/manager/admin/quotas/agents/${encodeURIComponent(agentId)}`, { cache: 'no-store' });
+  return request<TokenQuota>(`/v1/manager/admin/quotas/agents/${encodeURIComponent(agentId)}`, { cache: 'no-store' });
 }
 
-export function updateAdminAgentQuota(agentId: string, update: MonthlyQuotaUpdate) {
-  return request<MonthlyQuota>(`/v1/manager/admin/quotas/agents/${encodeURIComponent(agentId)}`, {
+export function updateAdminAgentQuota(agentId: string, update: TokenQuotaUpdate) {
+  return request<TokenQuota>(`/v1/manager/admin/quotas/agents/${encodeURIComponent(agentId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(update),

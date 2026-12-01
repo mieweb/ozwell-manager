@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import {
   Alert,
   AlertDescription,
@@ -26,7 +26,7 @@ import {
   TableHeader,
   TableRow,
 } from '@mieweb/ui';
-import { ChevronRight, PanelRightClose, RefreshCw } from 'lucide-react';
+import { ArrowRightLeft, Bot, ChevronRight, RefreshCw, Search, UserRound, X } from 'lucide-react';
 import {
   AdminAgent,
   AdminParentKey,
@@ -37,8 +37,10 @@ import {
   ModelListItem,
   ModelRef,
   ServerDefaultModelResponse,
-  MonthlyQuota,
-  MonthlyQuotaUpdate,
+  TokenQuota,
+  TokenQuotaPeriod,
+  TokenQuotaWindow,
+  TokenQuotaUpdate,
   UsageMetrics,
   demoteAdminUser,
   getAdminAgentQuota,
@@ -206,10 +208,12 @@ function UserActions({
   user,
   currentKey,
   onConfirm,
+  compact = false,
 }: {
   user: AdminUser;
   currentKey?: AdminParentKey | null;
   onConfirm: (action: ConfirmAction) => void;
+  compact?: boolean;
 }) {
   const name = displayName(user);
   const actionableKey = currentKey === undefined ? userKey(user) : currentKey;
@@ -244,9 +248,10 @@ function UserActions({
         {user.is_admin ? 'Demote' : 'Promote'}
       </Button>
       <Button
-        variant="danger"
+        variant={compact ? 'ghost' : 'danger'}
         size="sm"
         type="button"
+        className={compact ? 'danger-ghost' : undefined}
         disabled={!actionableKey}
         aria-label={`Revoke current Ozwell key for ${name}`}
         onClick={() =>
@@ -282,9 +287,9 @@ function UsersTable({
       <TableHeader>
         <TableRow>
           <TableHead>User</TableHead>
-          <TableHead>Total usage</TableHead>
+          <TableHead>Usage</TableHead>
           <TableHead>Ozwell key</TableHead>
-          <TableHead>Admin actions</TableHead>
+          <TableHead>Actions</TableHead>
           <TableHead aria-label="Open user" />
         </TableRow>
       </TableHeader>
@@ -313,7 +318,7 @@ function UsersTable({
               </TableCell>
               <TableCell>
                 <div className="admin-usage-cell">
-                  <strong>{formatTokens(metricTokens(user), metricRequests(user))}</strong>
+                  <strong>{formatNumber(metricTokens(user))} tokens</strong>
                   <span>{formatRequests(metricRequests(user))}</span>
                 </div>
               </TableCell>
@@ -329,7 +334,7 @@ function UsersTable({
                 )}
               </TableCell>
               <TableCell>
-                <UserActions user={user} onConfirm={onConfirm} />
+                <UserActions user={user} onConfirm={onConfirm} compact />
               </TableCell>
               <TableCell>
                 <ChevronRight aria-hidden="true" size={16} />
@@ -342,10 +347,10 @@ function UsersTable({
   );
 }
 
-function CurrentKey({ parentKey }: { parentKey: AdminParentKey | null }) {
+function CurrentKey({ parentKey, children }: { parentKey: AdminParentKey | null; children?: ReactNode }) {
   return (
     <div className="admin-inspector-section">
-      <h4>Current Ozwell key</h4>
+      <h4>Access</h4>
       {parentKey ? (
         <div className="admin-key-card">
           <div>
@@ -359,31 +364,63 @@ function CurrentKey({ parentKey }: { parentKey: AdminParentKey | null }) {
       ) : (
         <p className="admin-muted">No active Ozwell key.</p>
       )}
+      {children}
     </div>
   );
 }
 
-function quotaWindow(quota: MonthlyQuota | null) {
-  if (!quota) return '-';
-  return `${formatDate(quota.window_start)} - ${formatDate(quota.window_end)}`;
+const QUOTA_PERIODS: Array<{ period: TokenQuotaPeriod; label: string; field: 'hourly_token_limit' | 'daily_token_limit' | 'monthly_token_limit' }> = [
+  { period: 'hourly', label: 'Hourly', field: 'hourly_token_limit' },
+  { period: 'daily', label: 'Daily', field: 'daily_token_limit' },
+  { period: 'monthly', label: 'Monthly', field: 'monthly_token_limit' },
+];
+
+type QuotaDraft = Record<TokenQuotaPeriod, string>;
+
+const EMPTY_DRAFT: QuotaDraft = { hourly: '', daily: '', monthly: '' };
+
+function draftFromQuota(quota: TokenQuota): QuotaDraft {
+  const value = (limit: number | null | undefined) => (limit == null ? '' : String(limit));
+  return {
+    hourly: value(quota.hourly_token_limit),
+    daily: value(quota.daily_token_limit),
+    monthly: value(quota.monthly_token_limit),
+  };
 }
 
-function remainingQuota(quota: MonthlyQuota | null) {
-  if (!quota) return '-';
-  if (quota.remaining_tokens == null) return 'No limit';
-  return `${formatNumber(quota.remaining_tokens)} tokens`;
+function periodLabel(period: TokenQuotaPeriod) {
+  return QUOTA_PERIODS.find((p) => p.period === period)?.label || period;
 }
 
-function quotaIsBlocked(quota: MonthlyQuota | null) {
-  return !!quota && quota.status === 'active' && (!quota.allowed || quota.remaining_tokens === 0);
+function formatReset(value: string, period: TokenQuotaPeriod) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return period === 'hourly'
+    ? date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+    : date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric' });
 }
 
-function quotaStatusCopy(quota: MonthlyQuota | null, enabled: boolean) {
-  if (quotaIsBlocked(quota)) return 'Monthly token quota exceeded.';
-  return enabled ? 'Monthly quota active.' : 'Monthly quota disabled.';
+// The API reads status with a zero-token request, so a window exactly at its limit still reports allowed.
+function windowIsBlocked(window: TokenQuotaWindow) {
+  return !window.allowed || window.remaining_tokens <= 0;
 }
 
-function quotaStatusLabel(quota: MonthlyQuota | null, enabled: boolean) {
+function quotaIsBlocked(quota: TokenQuota | null) {
+  return !!quota && quota.status === 'active' && (quota.windows || []).some(windowIsBlocked);
+}
+
+function blockedPeriods(quota: TokenQuota | null) {
+  return (quota?.windows || []).filter(windowIsBlocked).map((w) => periodLabel(w.period).toLowerCase());
+}
+
+function quotaStatusCopy(quota: TokenQuota | null, enabled: boolean) {
+  if (quotaIsBlocked(quota)) return `Token quota exceeded (${blockedPeriods(quota).join(', ')}).`;
+  if (!enabled) return 'No token limits set.';
+  const active = (quota?.windows || []).map((w) => periodLabel(w.period).toLowerCase());
+  return active.length ? `Active limits: ${active.join(', ')}.` : 'Token quota active.';
+}
+
+function quotaStatusLabel(quota: TokenQuota | null, enabled: boolean) {
   if (quotaIsBlocked(quota)) return 'Exceeded';
   return enabled ? 'Active' : 'Disabled';
 }
@@ -397,28 +434,34 @@ function QuotaEditor({
   scopeId: string;
   title: string;
 }) {
-  const [quota, setQuota] = useState<MonthlyQuota | null>(null);
+  const [quota, setQuota] = useState<TokenQuota | null>(null);
   const [draftEnabled, setDraftEnabled] = useState(false);
-  const [limitValue, setLimitValue] = useState('');
+  const [draft, setDraft] = useState<QuotaDraft>(EMPTY_DRAFT);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
-  const blocked = quotaIsBlocked(quota);
   const savedEnabled = quota?.status === 'active';
   const displayedEnabled = quota ? draftEnabled : savedEnabled;
-  const normalizedLimit = quota?.monthly_token_limit == null ? '' : String(quota.monthly_token_limit);
-  const isDirty = !!quota && (draftEnabled !== savedEnabled || (draftEnabled && limitValue.trim() !== normalizedLimit));
+  const blocked = quotaIsBlocked(quota) && displayedEnabled;
+  const savedDraft = quota ? draftFromQuota(quota) : EMPTY_DRAFT;
+  const isDirty =
+    !!quota &&
+    (draftEnabled !== savedEnabled ||
+      (draftEnabled && (Object.keys(draft) as Array<keyof QuotaDraft>).some((key) => draft[key].trim() !== savedDraft[key])));
+
+  function applyQuota(nextQuota: TokenQuota) {
+    setQuota(nextQuota);
+    setDraftEnabled(nextQuota.status === 'active');
+    setDraft(draftFromQuota(nextQuota));
+  }
 
   async function loadQuota() {
     setLoading(true);
     setError('');
     setSaved('');
     try {
-      const nextQuota = scope === 'user' ? await getAdminUserQuota(scopeId) : await getAdminAgentQuota(scopeId);
-      setQuota(nextQuota);
-      setDraftEnabled(nextQuota.status === 'active');
-      setLimitValue(nextQuota.monthly_token_limit == null ? '' : String(nextQuota.monthly_token_limit));
+      applyQuota(scope === 'user' ? await getAdminUserQuota(scopeId) : await getAdminAgentQuota(scopeId));
     } catch (err) {
       setError(err instanceof Error ? err.message : `Unable to load ${scope} quota.`);
     } finally {
@@ -429,37 +472,47 @@ function QuotaEditor({
   useEffect(() => {
     setQuota(null);
     setDraftEnabled(false);
-    setLimitValue('');
+    setDraft(EMPTY_DRAFT);
     void loadQuota();
   }, [scope, scopeId]);
 
+  function buildUpdate(): TokenQuotaUpdate | string {
+    if (!draftEnabled) return { status: 'disabled' };
+    const update: TokenQuotaUpdate = { status: 'active' };
+    for (const { period, label, field } of QUOTA_PERIODS) {
+      const raw = draft[period].trim();
+      if (!raw) {
+        update[field] = null;
+        continue;
+      }
+      const parsed = Number(raw);
+      if (!Number.isInteger(parsed) || parsed <= 0) return `${label} limit must be a positive whole number.`;
+      update[field] = parsed;
+    }
+    if (QUOTA_PERIODS.every(({ field }) => update[field] == null)) {
+      return 'Enter at least one hourly, daily, or monthly token limit.';
+    }
+    return update;
+  }
+
   async function saveQuota(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    setSaving(true);
     setError('');
     setSaved('');
 
-    const trimmedLimit = limitValue.trim();
-    const parsedLimit = Number(trimmedLimit);
-
-    if (draftEnabled && (!trimmedLimit || !Number.isInteger(parsedLimit) || parsedLimit < 0)) {
-      setError('Enter a whole-number monthly token limit.');
-      setSaving(false);
+    const nextUpdate = buildUpdate();
+    if (typeof nextUpdate === 'string') {
+      setError(nextUpdate);
       return;
     }
 
-    const nextUpdate: MonthlyQuotaUpdate = draftEnabled
-      ? { status: 'active', monthly_token_limit: parsedLimit }
-      : { status: 'disabled', monthly_token_limit: null };
-
+    setSaving(true);
     try {
-      const nextQuota =
+      applyQuota(
         scope === 'user'
           ? await updateAdminUserQuota(scopeId, nextUpdate)
-          : await updateAdminAgentQuota(scopeId, nextUpdate);
-      setQuota(nextQuota);
-      setDraftEnabled(nextQuota.status === 'active');
-      setLimitValue(nextQuota.monthly_token_limit == null ? '' : String(nextQuota.monthly_token_limit));
+          : await updateAdminAgentQuota(scopeId, nextUpdate),
+      );
       setSaved('Quota saved.');
     } catch (err) {
       setError(err instanceof Error ? err.message : `Unable to save ${scope} quota.`);
@@ -482,55 +535,75 @@ function QuotaEditor({
           <h4>{title}</h4>
           <p className="admin-muted">{quotaStatusCopy(quota, displayedEnabled)}</p>
         </div>
-        <Badge variant={blocked ? 'danger' : displayedEnabled ? 'success' : 'outline'} size="sm">
-          {quotaStatusLabel(quota, displayedEnabled)}
-        </Badge>
+        {displayedEnabled && (
+          <Badge variant={blocked ? 'danger' : 'success'} size="sm">
+            {quotaStatusLabel(quota, displayedEnabled)}
+          </Badge>
+        )}
       </div>
 
       {loading ? (
         <SpinnerWithLabel label={`Loading ${scope} quota`} />
       ) : (
         <>
-          <div className="quota-stats" aria-label={`${title} usage`}>
-            <div>
-              <span>Used</span>
-              <strong>{formatNumber(quota?.used_tokens || 0)}</strong>
-            </div>
-            <div>
-              <span>Remaining</span>
-              <strong>{remainingQuota(quota)}</strong>
-            </div>
-            <div>
-              <span>Requested</span>
-              <strong>{formatNumber(quota?.requested_tokens || 0)}</strong>
-            </div>
+          {displayedEnabled && (
+          <div className="quota-rows" role="group" aria-label={`${title} limits`}>
+            {QUOTA_PERIODS.map(({ period, label }) => {
+              const window = displayedEnabled ? quota?.windows?.find((w) => w.period === period) : undefined;
+              const percent = window ? Math.min(100, Math.round((window.used_tokens / window.limit) * 100)) : 0;
+              return (
+                <div
+                  key={period}
+                  className={`quota-row${window && windowIsBlocked(window) ? ' quota-row-blocked' : ''}`}
+                  aria-label={`${label} usage`}
+                >
+                  <span className="quota-row-label">{label}</span>
+                  <input
+                    className="quota-row-input"
+                    type="number"
+                    min="1"
+                    step="1"
+                    inputMode="numeric"
+                    aria-label={`${label} token limit`}
+                    value={draftEnabled ? draft[period] : ''}
+                    disabled={!draftEnabled || saving}
+                    onChange={(event) => {
+                      setDraft((current) => ({ ...current, [period]: event.target.value }));
+                      setSaved('');
+                    }}
+                    placeholder="No limit"
+                  />
+                  <div className="quota-row-usage">
+                    {window ? (
+                      <>
+                        <div className="quota-meter" aria-hidden="true">
+                          <span style={{ width: `${percent}%` }} />
+                        </div>
+                        <div className="quota-row-meta">
+                          <span title={`${formatNumber(window.used_tokens)} of ${formatNumber(window.limit)} tokens used`}>
+                            {formatNumber(window.used_tokens)} / {formatNumber(window.limit)}
+                          </span>
+                          <span title={`Window ${formatDate(window.window_start)} - ${formatDate(window.window_end)}`}>
+                            {formatNumber(window.remaining_tokens)} left · resets {formatReset(window.window_end, period)}
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="quota-row-meta">
+                        <span>Not limited</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
+          )}
 
-          <div className="quota-window">
-            <span>Window</span>
-            <strong>{quotaWindow(quota)}</strong>
-          </div>
-
-          {blocked && <p className="quota-exceeded-copy">Monthly token quota exceeded.</p>}
-
-          <div className="quota-edit-row">
-            <label className="quota-limit-field">
-              <span>Monthly token limit</span>
-              <input
-                type="number"
-                min="0"
-                step="1"
-                inputMode="numeric"
-                value={draftEnabled ? limitValue : ''}
-                disabled={!draftEnabled || saving}
-                onChange={(event) => {
-                  setLimitValue(event.target.value);
-                  setSaved('');
-                }}
-                placeholder={draftEnabled ? '100000' : 'No active monthly limit'}
-              />
-            </label>
-          </div>
+          <p className="quota-footnote">
+            {formatNumber(quota?.used_tokens || 0)} tokens used this month · {formatNumber(quota?.requested_tokens || 0)} requested.
+            {displayedEnabled && ' Blank means no limit. The owner is emailed when any limit is reached.'}
+          </p>
 
           {error && <p className="dialog-copy danger-copy">{error}</p>}
           {saved && <p className="quota-saved-copy">{saved}</p>}
@@ -545,8 +618,16 @@ function QuotaEditor({
             >
               {draftEnabled ? 'Disable quota' : 'Enable quota'}
             </Button>
-            <Button variant="secondary" size="sm" type="button" disabled={loading || saving} onClick={loadQuota}>
-              Refresh
+            <Button
+              variant="ghost"
+              size="sm"
+              type="button"
+              aria-label="Refresh quota usage"
+              title="Refresh quota usage"
+              disabled={loading || saving}
+              onClick={loadQuota}
+            >
+              <RefreshCw aria-hidden="true" size={15} />
             </Button>
             {isDirty && (
               <Button variant="primary" size="sm" type="submit" disabled={loading || saving}>
@@ -639,25 +720,35 @@ function AgentControlsModal({
       <ModalBody>
         <div className="admin-quotas-modal">
           {transferSuccess && <p className="quota-saved-copy">{transferSuccess}</p>}
-          <section className="admin-quota-modal-section">
+          <section className="admin-quota-modal-section quota-scope-user">
             <div className="admin-quota-modal-section-head">
-              <div>
-                <h4>User quota</h4>
-                <p className="admin-muted">Applies to this user's monthly token usage across agents.</p>
+              <div className="quota-scope-title">
+                <span className="quota-scope-icon" aria-hidden="true">
+                  <UserRound size={16} />
+                </span>
+                <div>
+                  <h4>User quota</h4>
+                  <p className="admin-muted">One shared limit for all of {name}'s usage, across every agent.</p>
+                </div>
               </div>
             </div>
-            <QuotaEditor scope="user" scopeId={user.id} title="User monthly token quota" />
+            <QuotaEditor scope="user" scopeId={user.id} title="All agents combined" />
           </section>
 
-          <section className="admin-quota-modal-section">
+          <section className="admin-quota-modal-section quota-scope-agent">
             <div className="admin-quota-modal-section-head">
-              <div>
-                <h4>Agent quotas</h4>
-                <p className="admin-muted">Set optional monthly limits for individual agents.</p>
+              <div className="quota-scope-title">
+                <span className="quota-scope-icon" aria-hidden="true">
+                  <Bot size={16} />
+                </span>
+                <div>
+                  <h4>Agent quotas</h4>
+                  <p className="admin-muted">Optional limits per agent. Whichever limit is reached first, user or agent, blocks requests.</p>
+                </div>
               </div>
               {agents.length > 0 && (
-                <Badge variant="outline" size="sm">
-                  {agents.length} agents
+                <Badge variant="outline" size="sm" className="quota-count-badge">
+                  {agents.length === 1 ? '1 agent' : `${agents.length} agents`}
                 </Badge>
               )}
             </div>
@@ -676,8 +767,15 @@ function AgentControlsModal({
                           <span>{formatTokens(agent.metrics?.total_tokens, agent.metrics?.request_count)}</span>
                           <span>{formatRequests(agent.metrics?.request_count)}</span>
                         </div>
-                        <Button variant="secondary" size="sm" type="button" disabled={transferring} onClick={() => beginTransfer(agent)}>
-                          Transfer
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          type="button"
+                          disabled={transferring}
+                          leftIcon={<ArrowRightLeft aria-hidden="true" size={14} />}
+                          onClick={() => beginTransfer(agent)}
+                        >
+                          Transfer owner
                         </Button>
                       </div>
                     </div>
@@ -777,7 +875,7 @@ function AgentControlsModal({
                         </div>
                       </section>
                     )}
-                    <QuotaEditor scope="agent" scopeId={agent.id} title="Agent monthly token quota" />
+                    <QuotaEditor scope="agent" scopeId={agent.id} title="This agent only" />
                   </section>
                 ))}
               </div>
@@ -1387,16 +1485,18 @@ function Inspector({
 
   if (!detail) return null;
   const { user } = detail;
+  // The detail endpoint omits usage totals, so read them from the list row.
+  const metricsUser = users.find((candidate) => candidate.id === user.id) || user;
   const agents = detail.agents || [];
   const currentKey = user.current_parent_key || activeParentKey(detail.parent_keys);
   const unattributedUsage = detail.unattributed_usage;
   const showUnattributedUsage = (unattributedUsage?.request_count || 0) > 0;
 
   return (
-    <aside className="admin-inspector" aria-label={`Admin actions for ${displayName(user)}`}>
+    <div className="admin-inspector" aria-label={`Admin actions for ${displayName(user)}`}>
       <div className="admin-inspector-head">
         <div>
-          <p className="eyebrow">Selected user</p>
+          <p className="eyebrow">User</p>
           <h3>{displayName(user)}</h3>
           <p>
             {user.email || user.username || 'No email'} · ID {user.external_user_id || user.id}
@@ -1406,8 +1506,8 @@ function Inspector({
           <Badge variant={user.is_admin ? 'success' : 'outline'} size="sm">
             {user.is_admin ? 'Admin' : 'User'}
           </Badge>
-          <Button variant="ghost" size="sm" type="button" aria-label="Close user inspector" onClick={onClose}>
-            <PanelRightClose aria-hidden="true" size={16} />
+          <Button variant="ghost" size="sm" type="button" aria-label="Close user details" onClick={onClose}>
+            <X aria-hidden="true" size={16} />
           </Button>
         </div>
       </div>
@@ -1416,29 +1516,31 @@ function Inspector({
         <SpinnerWithLabel label="Loading user details" />
       ) : (
         <>
+          <div className="admin-user-grid">
+          <div className="admin-user-column">
           <section className="admin-inspector-section admin-usage-overview" aria-label="Usage overview">
             <div className="admin-section-title-row">
               <div>
                 <h4>Usage</h4>
                 <p className="admin-muted">
-                  Monthly quotas cover this user and {agents.length ? `${agents.length} agent scopes.` : 'their future agents.'}
+                  {agents.length === 1 ? '1 agent' : `${agents.length} agents`}
                 </p>
               </div>
               <Button variant="secondary" size="sm" type="button" onClick={() => setQuotasOpen(true)}>
-                Manage agents
+                Agents &amp; quotas
               </Button>
             </div>
 
             <div className="admin-status-strip">
               <div>
-                <span>Recorded tokens</span>
-                <strong>{formatNumber(metricTokens(user))}</strong>
+                <span>Tokens</span>
+                <strong>{formatNumber(metricTokens(metricsUser))}</strong>
               </div>
               <div>
                 <span>Requests</span>
-                <strong>{formatNumber(metricRequests(user))}</strong>
+                <strong>{formatNumber(metricRequests(metricsUser))}</strong>
               </div>
-              <div>
+              <div title="Usage not tied to a specific agent">
                 <span>Unattributed</span>
                 <strong>{formatNumber(unattributedUsage?.total_tokens || 0)}</strong>
               </div>
@@ -1475,14 +1577,15 @@ function Inspector({
             </details>
           </section>
 
-          <CurrentKey parentKey={currentKey} />
-
-          <section className="admin-inspector-section admin-controls-section">
-            <h4>Admin controls</h4>
+          <CurrentKey parentKey={currentKey}>
             <UserActions user={user} currentKey={currentKey} onConfirm={onConfirm} />
-          </section>
+          </CurrentKey>
+          </div>
 
-          <ModelRestrictionsEditor parentKey={currentKey} allModels={allModels} />
+          <div className="admin-user-column">
+            <ModelRestrictionsEditor parentKey={currentKey} allModels={allModels} />
+          </div>
+          </div>
 
           {quotasOpen && (
             <AgentControlsModal
@@ -1496,7 +1599,7 @@ function Inspector({
           )}
         </>
       )}
-    </aside>
+    </div>
   );
 }
 
@@ -1513,6 +1616,7 @@ export function AdminConsole() {
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState('');
   const [modelAccessOpen, setModelAccessOpen] = useState(false);
+  const [userQuery, setUserQuery] = useState('');
   // Summary for the collapsed bar. listModels() is already narrowed by this policy, so the totals
   // have to come from the policy endpoint itself, which also returns the unfiltered registry.
   const [serverModels, setServerModels] = useState<{
@@ -1572,7 +1676,8 @@ export function AdminConsole() {
     setSelectedDetail({ user, agents: [], parent_keys: [] });
     setDetailLoading(true);
     try {
-      setSelectedDetail(await getAdminUser(user.id));
+      const detail = await getAdminUser(user.id);
+      setSelectedDetail((current) => (current?.user.id === user.id ? detail : current));
     } catch (err) {
       if (err instanceof ApiError && err.status === 403) {
         setState('access-denied');
@@ -1629,6 +1734,11 @@ export function AdminConsole() {
   }, []);
 
   const selectedUser = useMemo(() => users.find((user) => user.id === selectedUserId), [selectedUserId, users]);
+  const normalizedUserQuery = userQuery.trim().toLowerCase();
+  const visibleUsers = useMemo(
+    () => (normalizedUserQuery ? users.filter((user) => userSearchText(user).includes(normalizedUserQuery)) : users),
+    [normalizedUserQuery, users],
+  );
 
   useEffect(() => {
     if (!selectedUser && selectedUserId) {
@@ -1671,12 +1781,12 @@ export function AdminConsole() {
     <Card className="admin-page" variant="outlined" padding="none">
       <CardHeader className="panel-head">
         <div>
-          <p className="eyebrow">Admin Console</p>
+          <p className="eyebrow">Admin</p>
           <CardTitle as="h2">Users and usage</CardTitle>
-          <CardDescription>Select a user to see their top agent, usage evidence, and admin actions.</CardDescription>
+          <CardDescription>Select a user to review usage, their Ozwell key, model access, and agent quotas.</CardDescription>
         </div>
         <div className="button-row">
-          <Button variant="secondary" type="button" leftIcon={<RefreshCw aria-hidden="true" size={16} />} onClick={loadAdmin}>
+          <Button variant="secondary" size="sm" type="button" leftIcon={<RefreshCw aria-hidden="true" size={16} />} onClick={loadAdmin}>
             Refresh
           </Button>
         </div>
@@ -1715,31 +1825,57 @@ export function AdminConsole() {
           </Button>
         </div>
 
-        <div className={selectedDetail ? 'admin-workspace' : 'admin-workspace table-only'}>
+        <div className="admin-workspace table-only">
           <section className="admin-section">
-            <div className="admin-section-head">
-              <div>
-                <p className="eyebrow">Primary admin table</p>
-                <h3>Manager users</h3>
+            <div className="agent-toolbar">
+              <label className="agent-search">
+                <Search aria-hidden="true" size={16} />
+                <span className="sr-only">Search users</span>
+                <input
+                  value={userQuery}
+                  onChange={(event) => setUserQuery(event.target.value)}
+                  placeholder="Search by name, email, or ID"
+                />
+              </label>
+              <div className="agent-count">
+                {visibleUsers.length} of {users.length} users
               </div>
             </div>
-            <UsersTable users={users} selectedUserId={selectedUserId} onSelect={selectUser} onConfirm={setConfirmAction} />
+            <UsersTable users={visibleUsers} selectedUserId={selectedUserId} onSelect={selectUser} onConfirm={setConfirmAction} />
+            {visibleUsers.length === 0 && (
+              <p className="admin-muted admin-empty">{users.length ? 'No users match your search.' : 'No users yet.'}</p>
+            )}
           </section>
-
-          <Inspector
-            detail={selectedDetail}
-            loading={detailLoading}
-            allModels={models}
-            users={users}
-            onClose={() => {
-              setSelectedUserId('');
-              setSelectedDetail(null);
-            }}
-            onConfirm={setConfirmAction}
-            onRefreshUser={refreshSelectedUser}
-          />
         </div>
       </CardContent>
+
+      {selectedDetail && selectedDetail.user.id === selectedUserId && (
+        <Modal
+          open
+          onOpenChange={(open) => {
+            if (open) return;
+            setSelectedUserId('');
+            setSelectedDetail(null);
+          }}
+          size="4xl"
+          aria-label={`User details for ${displayName(selectedDetail.user)}`}
+        >
+          <ModalBody className="admin-user-modal">
+            <Inspector
+              detail={selectedDetail}
+              loading={detailLoading}
+              allModels={models}
+              users={users}
+              onClose={() => {
+                setSelectedUserId('');
+                setSelectedDetail(null);
+              }}
+              onConfirm={setConfirmAction}
+              onRefreshUser={refreshSelectedUser}
+            />
+          </ModalBody>
+        </Modal>
+      )}
 
       {modelAccessOpen && (
         <Modal open onOpenChange={(open) => !open && setModelAccessOpen(false)} size="lg" aria-labelledby="server-model-access-title">
